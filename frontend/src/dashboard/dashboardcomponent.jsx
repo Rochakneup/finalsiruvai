@@ -1,0 +1,262 @@
+import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Users, FileText, Activity, Package, Headphones, TrendingUp, DollarSign, ShoppingCart,
+  IndianRupeeIcon
+} from "lucide-react";
+import {
+  BarChart, Bar, XAxis, YAxis, Tooltip, Legend, PieChart, Pie, Cell, ResponsiveContainer, CartesianGrid,
+  AreaChart, Area
+} from "recharts";
+import { API_URL } from "../api.js";
+
+// Helper to format date
+const formatDate = (dateStr) => {
+  if (!dateStr) return "";
+  const date = new Date(dateStr);
+  if (isNaN(date)) return "";
+  return date.toLocaleDateString();
+};
+
+const Dashboard = () => {
+  const navigate = useNavigate();
+
+  const [stats, setStats] = useState({
+    users: 0,
+    salesCount: 0,
+    products: 0,
+    tickets: 0,
+    revenue: 0,
+    customers: 0,
+  });
+
+  const [salesData, setSalesData] = useState([]);
+  const [ticketsData, setTicketsData] = useState([]);
+  const [salesFilter, setSalesFilter] = useState({ start: "", end: "" });
+  const [ticketsFilter, setTicketsFilter] = useState({ start: "", end: "" });
+  const [loading, setLoading] = useState(true);
+
+  // -------------------------------
+  // 🔹 Fetch all dashboard data
+  // -------------------------------
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      const [usersRes, salesRes, productsRes, ticketsRes, customersRes] = await Promise.all([
+        fetch(`${API_URL}/siruvai/users`),
+        fetch(`${API_URL}/siruvai/sales`),
+        fetch(`${API_URL}/siruvai/products`),
+        fetch(`${API_URL}/siruvai/support`),
+        fetch(`${API_URL}/siruvai/customers`),
+      ]);
+
+      const users = await usersRes.json();
+      const sales = await salesRes.json();
+      const products = await productsRes.json();
+      const tickets = await ticketsRes.json();
+      const customers = await customersRes.json();
+
+      console.log("📊 API Responses:", { users, sales, products, tickets, customers });
+
+      // Normalize all to arrays
+      const usersArr = Array.isArray(users) ? users : users.data || [];
+      const salesArr = Array.isArray(sales) ? sales : sales.sales || [];
+      const productsArr = Array.isArray(products) ? products : products.data || [];
+      const ticketsArr = Array.isArray(tickets) ? tickets : tickets.data || [];
+      const customersArr = Array.isArray(customers) ? customers : customers.data || [];
+
+      // 🔹 Calculate total revenue and prepare sales data
+      let totalRevenue = 0;
+      const flattenedSales = [];
+
+      salesArr.forEach((sale) => {
+        const amount = Number(sale.subtotal || sale.unit_price || 0);
+        totalRevenue += amount;
+        flattenedSales.push({
+          date: formatDate(sale.sale_date),
+          amount,
+        });
+      });
+
+      // 🔹 Aggregate sales by date
+      const salesByDate = {};
+      flattenedSales.forEach((s) => {
+        if (s.date) salesByDate[s.date] = (salesByDate[s.date] || 0) + s.amount;
+      });
+
+      const aggregatedSales = Object.keys(salesByDate)
+        .map((date) => ({ date, amount: salesByDate[date] }))
+        .sort((a, b) => new Date(a.date) - new Date(b.date));
+
+      // 🔹 Count tickets by status
+      const statusCounts = {};
+      ticketsArr.forEach((t) => {
+        const status = t.status || "Unknown";
+        statusCounts[status] = (statusCounts[status] || 0) + 1;
+      });
+
+      const pieData = Object.keys(statusCounts).map((key) => ({
+        name: key.charAt(0).toUpperCase() + key.slice(1),
+        value: statusCounts[key],
+      }));
+
+      // 🔹 Update dashboard stats
+      setStats({
+        users: usersArr.length,
+        salesCount: salesArr.length,
+        products: productsArr.length,
+        tickets: ticketsArr.length,
+        revenue: totalRevenue,
+        customers: customersArr.length,
+      });
+
+      setSalesData(aggregatedSales);
+      setTicketsData(pieData);
+    } catch (err) {
+      console.error("🚨 Error fetching dashboard data:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const COLORS = ['#14b8a6', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+
+  // --------------------------------
+  // 🔹 Card Component
+  // --------------------------------
+  const StatCard = ({ icon: Icon, value, label, color, gradient, trend, onClick }) => (
+    <div
+      onClick={onClick}
+      className={`bg-white p-6 rounded-xl shadow-lg hover:shadow-2xl transition-all duration-300 border-l-4 ${color} transform hover:-translate-y-1 cursor-pointer`}
+    >
+      <div className="flex items-center justify-between">
+        <div className="flex-1">
+          <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${gradient} flex items-center justify-center mb-4 shadow-lg`}>
+            <Icon size={28} className="text-white" />
+          </div>
+          <h3 className="text-3xl font-bold text-gray-800 mb-1">
+            {typeof value === "number" && value > 1000 ? value.toLocaleString() : value}
+          </h3>
+          <p className="text-gray-500 text-sm font-medium">{label}</p>
+          {trend && (
+            <div className="flex items-center mt-2 text-xs">
+              <TrendingUp size={14} className="text-green-500 mr-1" />
+              <span className="text-green-500 font-semibold">{trend}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  // Filter chart data by date
+  const filterSalesData = () => {
+    return salesData.filter((d) => {
+      const date = new Date(d.date);
+      const start = salesFilter.start ? new Date(salesFilter.start) : null;
+      const end = salesFilter.end ? new Date(salesFilter.end) : null;
+      if (start && date < start) return false;
+      if (end && date > end) return false;
+      return true;
+    });
+  };
+
+  // --------------------------------
+  // 🔹 UI Rendering
+  // --------------------------------
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-teal-600"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      {/* Header */}
+      <div className="bg-gradient-to-r from-teal-600 to-teal-700 rounded-xl p-8 text-white shadow-xl">
+        <h1 className="text-4xl font-bold mb-2">Dashboard Overview</h1>
+        <p className="text-teal-100 text-lg">Welcome back! Here's your business performance summary.</p>
+        <div className="mt-4 text-sm text-teal-100">
+          Last updated: {new Date().toLocaleString()}
+        </div>
+      </div>
+
+      {/* Quick Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard icon={Users} value={stats.users} label="Total Users" color="border-blue-500" gradient="from-blue-500 to-blue-600" onClick={() => navigate("/users")} />
+        <StatCard icon={ShoppingCart} value={stats.salesCount} label="Total Sales" color="border-green-500" gradient="from-green-500 to-green-600" onClick={() => navigate("/sales")} />
+        <StatCard icon={Package} value={stats.products} label="Total Products" color="border-purple-500" gradient="from-purple-500 to-purple-600" onClick={() => navigate("/products")} />
+        <StatCard icon={Headphones} value={stats.tickets} label="Support Tickets" color="border-orange-500" gradient="from-orange-500 to-orange-600" onClick={() => navigate("/support")} />
+      </div>
+
+      {/* Revenue and Customers */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <StatCard icon={IndianRupeeIcon} value={`Rs ${stats.revenue.toLocaleString()}`} label="Total Revenue" color="border-teal-500" gradient="from-teal-500 to-teal-600" />
+        <StatCard icon={Activity} value={stats.customers} label="Total Customers" color="border-indigo-500" gradient="from-indigo-500 to-indigo-600" onClick={() => navigate("/customers")} />
+      </div>
+
+      {/* Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Tickets Pie */}
+        <div className="bg-white p-6 rounded-xl shadow-lg hover:shadow-xl transition-shadow">
+          <h2 className="text-2xl font-bold text-gray-800 mb-4">Support Tickets Status</h2>
+          {ticketsData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={300}>
+              <PieChart>
+                <Pie data={ticketsData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={100} fill="#14b8a6" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>
+                  {ticketsData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend verticalAlign="bottom" height={36} />
+              </PieChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[300px] flex items-center justify-center text-gray-400">No ticket data available</div>
+          )}
+        </div>
+
+        {/* Sales Chart */}
+        <div className="bg-white p-6 rounded-xl shadow-lg hover:shadow-xl transition-shadow">
+          <h2 className="text-2xl font-bold text-gray-800 mb-4">Sales Overview</h2>
+          {salesData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={300}>
+              <AreaChart data={filterSalesData()}>
+                <defs>
+                  <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#14b8a6" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                <XAxis dataKey="date" stroke="#6b7280" style={{ fontSize: "12px" }} />
+                <YAxis stroke="#6b7280" style={{ fontSize: "12px" }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#1f2937",
+                    border: "none",
+                    borderRadius: "8px",
+                    color: "#fff",
+                  }}
+                  formatter={(value) => [`Rs ${value.toLocaleString()}`, "Amount"]}
+                />
+                <Area type="monotone" dataKey="amount" stroke="#14b8a6" fillOpacity={1} fill="url(#colorAmount)" strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[300px] flex items-center justify-center text-gray-400">No sales data available</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Dashboard;
